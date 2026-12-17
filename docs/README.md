@@ -64,11 +64,10 @@ On Simulation using Vivado 2025.2 it was confirmed that:-
 - UNDERFLOW TEST PASSED
 - SIMULTANEOUS TEST PASSED
 
-# ===== COVERAGE =====
+- ALL TESTS PASSED
+### ===== COVERAGE =====
 - Full = 6
 - Empty = 14
 - Simultaneous = 8
 - Overflow = 3
 - Underflow = 3
-
-- ALL TESTS PASSED
