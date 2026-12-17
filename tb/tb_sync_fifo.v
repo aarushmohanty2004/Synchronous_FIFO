@@ -2,30 +2,35 @@
 
 module tb_sync_fifo;
 
-parameter DATA_WIDTH = 8; 			//parameters 
+parameter DATA_WIDTH = 8;
 parameter DEPTH = 16;
 parameter ADDR_WIDTH = 4;
 
-reg clk, rst_n, wr_en, rd_en;			//dut parameters
+reg clk, rst_n, wr_en, rd_en;
 reg [DATA_WIDTH-1:0] wr_data;
 
 wire wr_full, rd_empty;
 wire [DATA_WIDTH-1:0] rd_data;
 wire [ADDR_WIDTH:0] count;
 
-reg [DATA_WIDTH-1:0] model_mem [0:DEPTH-1];			// golden model parameters
-integer model_wr_ptr, model_rd_ptr, model_count;
+reg [DATA_WIDTH-1:0] model_mem [0:DEPTH-1];
+integer model_wr_ptr;
+integer model_rd_ptr;
+integer model_count;
 reg [DATA_WIDTH-1:0] model_rd_data;
 
-integer cov_full;								// coverage counters
+integer cov_full;
 integer cov_empty;
 integer cov_simul;
 integer cov_overflow;
 integer cov_underflow;
 
-integer cycle;									// cycle counters
+integer cycle;
+reg [8*32:1] current_test;
+integer seed;
 
-sync_fifo #(									// dut
+// DUT
+sync_fifo #(
     .DATA_WIDTH(DATA_WIDTH),
     .DEPTH(DEPTH),
     .ADDR_WIDTH(ADDR_WIDTH)
@@ -41,27 +46,28 @@ sync_fifo #(									// dut
     .count(count)
 );
 
-always #5 clk = ~clk;							// clock generation
+// Clk generation
+always #5 clk = ~clk;
 
-always @(posedge clk) begin						// golden model
+// Golden Model
+always @(posedge clk) begin
     if (!rst_n) begin
-        model_wr_ptr <= 0;
-        model_rd_ptr <= 0;
-        model_count  <= 0;
+        model_wr_ptr  <= 0;
+        model_rd_ptr  <= 0;
+        model_count   <= 0;
         model_rd_data <= 0;
     end 
-	else begin
-
+    else begin
         // WRITE
         if (wr_en && (model_count < DEPTH)) begin
             model_mem[model_wr_ptr] <= wr_data;
-            model_wr_ptr <= model_wr_ptr + 1;
+            model_wr_ptr <= (model_wr_ptr + 1) % DEPTH;
         end
 
         // READ
         if (rd_en && (model_count > 0)) begin
             model_rd_data <= model_mem[model_rd_ptr];
-            model_rd_ptr <= model_rd_ptr + 1;
+            model_rd_ptr <= (model_rd_ptr + 1) % DEPTH;
         end
 
         // COUNT UPDATE
@@ -70,55 +76,67 @@ always @(posedge clk) begin						// golden model
         else if (rd_en && !wr_en && (model_count > 0))
             model_count <= model_count - 1;
 
-        // COVERAGE
-        if (model_count == DEPTH) cov_full = cov_full + 1;
-        if (model_count == 0)     cov_empty = cov_empty + 1;
-        if (wr_en && rd_en)       cov_simul = cov_simul + 1;
-        if (wr_en && model_count == DEPTH) cov_overflow = cov_overflow + 1;
-        if (rd_en && model_count == 0)     cov_underflow = cov_underflow + 1;
-
+        // COVERAGE COUNTERS
+        if (model_count == DEPTH)          cov_full      <= cov_full + 1;
+        if (model_count == 0)              cov_empty     <= cov_empty + 1;
+        if (wr_en && rd_en && (model_count > 0) && (model_count < DEPTH))
+                                           cov_simul     <= cov_simul + 1;
+        if (wr_en && model_count == DEPTH) cov_overflow  <= cov_overflow + 1;
+        if (rd_en && model_count == 0)     cov_underflow <= cov_underflow + 1;
     end
 end
 
-// =====================================================
-// SCOREBOARD
-// =====================================================
-always @(posedge clk) begin
+// Scoreboard
+always @(negedge clk) begin
     if (rst_n) begin
         cycle = cycle + 1;
 
-        // DATA CHECK
-        if (rd_en && !rd_empty) begin
-            if (rd_data !== model_rd_data) begin
-                $display("ERROR at cycle %0d time %0t", cycle, $time);
-                $display("Expected data = %0h, Got = %0h", model_rd_data, rd_data);
-                $finish;
-            end
-        end
-
-        // COUNT CHECK
-        if (count !== model_count) begin
-            $display("ERROR at cycle %0d time %0t", cycle, $time);
-            $display("Expected count = %0d, Got = %0d", model_count, count);
+        // Data Check
+        if (rd_data !== model_rd_data) begin
+            $display("ERROR at cycle %0d | Time: %0t | Test: %0s | Seed: %0d", cycle, $time, current_test, seed);
+            $display("  rd_data mismatch -> Expected: %0h, Got: %0h", model_rd_data, rd_data);
+            $display("  Inputs: wr_en=%b, rd_en=%b, wr_data=%0h | Model Ptrs: wr=%0d, rd=%0d", wr_en, rd_en, wr_data, model_wr_ptr, model_rd_ptr);
             $finish;
         end
 
-        // FLAG CHECKS
+        // Count Check
+        if (count !== model_count) begin
+            $display("ERROR at cycle %0d | Time: %0t | Test: %0s | Seed: %0d", cycle, $time, current_test, seed);
+            $display("  count mismatch -> Expected: %0d, Got: %0d", model_count, count);
+            $display("  Inputs: wr_en=%b, rd_en=%b, wr_data=%0h | Model Ptrs: wr=%0d, rd=%0d", wr_en, rd_en, wr_data, model_wr_ptr, model_rd_ptr);
+            $finish;
+        end
+
+        // Flag Check
         if (rd_empty !== (model_count == 0)) begin
-            $display("ERROR: rd_empty mismatch");
+            $display("ERROR at cycle %0d | Time: %0t | Test: %0s | Seed: %0d", cycle, $time, current_test, seed);
+            $display("  rd_empty mismatch -> Expected: %0b, Got: %0b", (model_count == 0), rd_empty);
+            $display("  Inputs: wr_en=%b, rd_en=%b, wr_data=%0h | Model Ptrs: wr=%0d, rd=%0d", wr_en, rd_en, wr_data, model_wr_ptr, model_rd_ptr);
             $finish;
         end
 
         if (wr_full !== (model_count == DEPTH)) begin
-            $display("ERROR: wr_full mismatch");
+            $display("ERROR at cycle %0d | Time: %0t | Test: %0s | Seed: %0d", cycle, $time, current_test, seed);
+            $display("  wr_full mismatch -> Expected: %0b, Got: %0b", (model_count == DEPTH), wr_full);
+            $display("  Inputs: wr_en=%b, rd_en=%b, wr_data=%0h | Model Ptrs: wr=%0d, rd=%0d", wr_en, rd_en, wr_data, model_wr_ptr, model_rd_ptr);
             $finish;
         end
     end
 end
 
-// =====================================================
-// TEST SEQUENCE
-// =====================================================
+// helper task
+task apply_reset;
+    begin
+        @(negedge clk);
+        rst_n   = 0;
+        wr_en   = 0;
+        rd_en   = 0;
+        wr_data = 0;
+        @(negedge clk);
+        rst_n   = 1;
+    end
+endtask
+
 initial begin
     clk = 0;
     rst_n = 0;
@@ -132,115 +150,132 @@ initial begin
     cov_overflow = 0;
     cov_underflow = 0;
     cycle = 0;
+    seed = 42;
+    current_test = "INIT";
 
-    // RESET
-    #20 rst_n = 1;
-
-    // RESET TEST
-    #10;
-    if (count != 0 || rd_empty != 1 || wr_full != 0) begin
-        $display("RESET TEST FAILED");
+    // Reset Test
+    current_test = "RESET_TEST";
+    apply_reset();
+    @(negedge clk);
+    if (count !== 0 || rd_empty !== 1'b1 || wr_full !== 1'b0) begin
+        $display("RESET TEST FAILED at time %0t", $time);
         $finish;
     end
     $display("RESET TEST PASSED");
 
-    // SINGLE WRITE/READ
-    @(posedge clk);
+    // Single Write Test
+    current_test = "SINGLE_WRITE_READ";
+    apply_reset();
+    @(negedge clk);
     wr_en = 1; wr_data = 8'hAA;
-    @(posedge clk);
+    @(negedge clk);
     wr_en = 0;
-
-    @(posedge clk);
+    if (count !== 1) begin
+        $display("SINGLE TEST FAILED: count did not increment to 1");
+        $finish;
+    end
     rd_en = 1;
-    @(posedge clk);
+    @(negedge clk);
     rd_en = 0;
-
+    if (count !== 0 || rd_data !== 8'hAA) begin
+        $display("SINGLE TEST FAILED: count or rd_data mismatch");
+        $finish;
+    end
     $display("SINGLE TEST PASSED");
 
-    // FILL FIFO
+    // Fill Test
+    current_test = "FILL_TEST";
+    apply_reset();
     repeat (DEPTH) begin
-        @(posedge clk);
+        @(negedge clk);
         wr_en = 1;
-        wr_data = $random;
+        wr_data = $random(seed);
     end
-    @(posedge clk);
+    @(negedge clk);
     wr_en = 0;
-
+    if (count !== DEPTH || wr_full !== 1'b1) begin
+        $display("FILL TEST FAILED: FIFO did not reach full state");
+        $finish;
+    end
     $display("FILL TEST PASSED");
 
-    // DRAIN FIFO
-    repeat (DEPTH) begin
-        @(posedge clk);
-        rd_en = 1;
+    // Overflow Test
+    current_test = "OVERFLOW_TEST";
+    repeat (3) begin
+        @(negedge clk);
+        wr_en = 1;
+        wr_data = $random(seed);
     end
-    @(posedge clk);
-    rd_en = 0;
-
-    $display("DRAIN TEST PASSED");
-
-    // OVERFLOW
-    wr_en = 1;
-    repeat (DEPTH+2) @(posedge clk);
+    @(negedge clk);
     wr_en = 0;
-
+    if (count !== DEPTH || wr_full !== 1'b1) begin
+        $display("OVERFLOW TEST FAILED: state changed on full write");
+        $finish;
+    end
     $display("OVERFLOW TEST PASSED");
 
+    // Drain Test
+    current_test = "DRAIN_TEST";
+    repeat (DEPTH) begin
+        @(negedge clk);
+        rd_en = 1;
+    end
+    @(negedge clk);
+    rd_en = 0;
+    if (count !== 0 || rd_empty !== 1'b1) begin
+        $display("DRAIN TEST FAILED: FIFO did not drain to empty");
+        $finish;
+    end
+    $display("DRAIN TEST PASSED");
 
-    // COVERAGE
-    #20;
+    // Underflow Test
+    current_test = "UNDERFLOW_TEST";
+    repeat (3) begin
+        @(negedge clk);
+        rd_en = 1;
+    end
+    @(negedge clk);
+    rd_en = 0;
+    if (count !== 0 || rd_empty !== 1'b1) begin
+        $display("UNDERFLOW TEST FAILED: state changed on empty read");
+        $finish;
+    end
+    $display("UNDERFLOW TEST PASSED");
+
+    // Simultaneous Test
+    current_test = "SIMULTANEOUS_TEST";
+    apply_reset();
+    repeat (4) begin
+        @(negedge clk);
+        wr_en = 1;
+        wr_data = $random(seed);
+    end
+    repeat (8) begin
+        @(negedge clk);
+        wr_en = 1;
+        rd_en = 1;
+        wr_data = $random(seed);
+    end
+    @(negedge clk);
+    wr_en = 0;
+    rd_en = 0;
+    if (count !== 4) begin
+        $display("SIMULTANEOUS TEST FAILED: expected count 4, got %0d", count);
+        $finish;
+    end
+    $display("SIMULTANEOUS TEST PASSED");
+
+    // Coverage Summary
+    @(negedge clk);
     $display("\n===== COVERAGE =====");
-    $display("Full        = %0d", cov_full);
-    $display("Empty       = %0d", cov_empty);
-    $display("Simultaneous= %0d", cov_simul);
-    $display("Overflow    = %0d", cov_overflow);
-    $display("Underflow   = %0d", cov_underflow);
+    $display("Full = %0d", cov_full);
+    $display("Empty = %0d", cov_empty);
+    $display("Simultaneous = %0d", cov_simul);
+    $display("Overflow = %0d", cov_overflow);
+    $display("Underflow = %0d", cov_underflow);
 
     $display("\nALL TESTS PASSED");
-
     $finish;
 end
 
-// Pointer Wrap-Around Test
-task pointer_wrap_test;
-    integer i;
-    begin
-        $display("Running Pointer Wrap-Around Test");
-
-        // Reset
-        rst_n = 0;
-        @(posedge clk);
-        rst_n = 1;
-
-        // Fill FIFO partially to move pointers near boundary
-        for (i = 0; i < DEPTH; i = i + 1) begin
-            @(posedge clk);
-            wr_en = 1;
-            rd_en = 0;
-            wr_data = i;
-        end
-
-        // Empty FIFO to move read pointer to boundary
-        for (i = 0; i < DEPTH; i = i + 1) begin
-            @(posedge clk);
-            wr_en = 0;
-            rd_en = 1;
-        end
-
-        // Now do wrap-around operations
-        for (i = 0; i < DEPTH; i = i + 1) begin
-            @(posedge clk);
-            wr_en = 1;
-            rd_en = 0;
-            wr_data = i + 100;  // new data to track wrap
-        end
-
-        for (i = 0; i < DEPTH; i = i + 1) begin
-            @(posedge clk);
-            wr_en = 0;
-            rd_en = 1;
-        end
-
-        $display("Pointer Wrap-Around Test Completed");
-    end
-endtask
 endmodule

@@ -55,21 +55,20 @@ This project implements and verifies a **Synchronous FIFO (First-In-First-Out)**
 - Underflow attempts
 
 ## Results Discussion
-On Simulation using ModelSim 20.1 it was found that:-
+On Simulation using Vivado 2025.2 it was confirmed that:-
 - RESET TEST PASSED
 - SINGLE TEST PASSED
 - FILL TEST PASSED
-- DRAIN TEST PASSED
 - OVERFLOW TEST PASSED
+- DRAIN TEST PASSED
+- UNDERFLOW TEST PASSED
+- SIMULTANEOUS TEST PASSED
 
-However, if was found that:-
-- SIMULTANEOUS TEST FAILED
-- UNDERFLOW TEST FAILED
-
-Therefore,
 # ===== COVERAGE =====
-- Full        = 5
-- Empty       = 6
-- Simultaneous= 0
-- Overflow    = 2
-- Underflow   = 0
+- Full = 6
+- Empty = 14
+- Simultaneous = 8
+- Overflow = 3
+- Underflow = 3
+
+- ALL TESTS PASSED
